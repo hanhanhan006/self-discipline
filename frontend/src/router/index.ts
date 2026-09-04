@@ -30,11 +30,28 @@ const router = createRouter({
       component: () => import('../views/AiView.vue')
     },
     {
+      path: '/profile',
+      name: 'profile',
+      component: () => import('../views/ProfileView.vue')
+    },
+    {
       path: '/login',
       name: 'login',
       component: () => import('../views/LoginView.vue')
     }
   ]
+})
+
+// 全局登录守卫：无 token 一律跳登录页；已登录访问登录页则回首页
+router.beforeEach((to, _from, next) => {
+  const token = localStorage.getItem('token')
+  if (to.name !== 'login' && !token) {
+    next({ name: 'login' })
+  } else if (to.name === 'login' && token) {
+    next({ path: '/' })
+  } else {
+    next()
+  }
 })
 
 export default router

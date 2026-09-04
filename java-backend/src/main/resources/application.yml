@@ -6,7 +6,7 @@ server:
 spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://localhost:3306/self_discipline?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://localhost:3306/self_discipline?useUnicode=true&characterEncoding=utf-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
     username: root
     password: 1234
   
@@ -52,6 +52,10 @@ minio:
   access-key: minioadmin
   secret-key: minioadmin
   bucket-name: self-discipline
+
+# 文件存储本地降级目录（MinIO 不可用时使用，相对启动目录）
+file-storage:
+  local-dir: ./data/uploads
 
 python-ai-service:
   url: http://localhost:8000

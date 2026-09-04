@@ -46,12 +46,19 @@ public class UserController {
 
     @PostMapping("/change-password")
     public Result changePassword(@RequestBody Map<String, String> passwordForm) {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        Long userId = (Long) authentication.getPrincipal();
-        
         String oldPassword = passwordForm.get("oldPassword");
         String newPassword = passwordForm.get("newPassword");
-        
+        if (!org.springframework.util.StringUtils.hasText(oldPassword)
+                || !org.springframework.util.StringUtils.hasText(newPassword)) {
+            return Result.error("原密码和新密码不能为空");
+        }
+        if (newPassword.length() < 6) {
+            return Result.error("新密码长度不能少于6位");
+        }
+
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        Long userId = (Long) authentication.getPrincipal();
+
         boolean success = userService.changePassword(userId, oldPassword, newPassword);
         if (success) {
             return Result.success("密码修改成功");

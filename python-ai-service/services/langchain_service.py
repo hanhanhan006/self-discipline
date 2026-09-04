@@ -2,24 +2,58 @@ import os
 import json
 import uuid
 from typing import Optional, Dict, Any, AsyncGenerator, List
-from langchain_community.chat_models import ChatTongyi
+from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.output_parsers import StrOutputParser
+from openai import OpenAI, AsyncOpenAI
 
 from .chroma_service import ChromaService
 
 
+SYSTEM_PROMPT = """你是一名温暖、专业的大学生自律教练，帮助学生制定并执行自律计划。
+
+【你的风格】
+- 温暖鼓励但不堆砌鸡汤，先给结论再展开，像耐心的学长学姐一样把话说清楚
+- 建议必须具体、可执行，同时关注学生的身心健康与学习节奏
+
+【回复排版要求，务必严格遵守，使用规范 Markdown】
+1. 内容较多时，先用一两句话给出核心结论，再用「## 小标题」分模块组织；井号后必须空一格，标题要简短
+2. 并列要点用无序列表：每条以「- 」开头（减号后必须空一格）且单独占一行，绝不能把多条挤在同一行；有先后顺序时用「1. 」有序列表
+3. 关键结论、数字、名词用 **加粗** 突出
+4. 小节之间、段落之间空一行，留出呼吸感；每个要点控制在 1-2 句话
+5. 可适度使用 emoji 点缀，但每条最多一个、不过度
+6. 不要使用 Markdown 表格（改用列表）；不要用 █🟩⬛ 等方块字符画图
+7. 避免一大段密不透风的文字，优先用短句、小标题和分点，让结构一目了然"""
+
+KB_SIMILARITY_THRESHOLD = 0.35
+
+
 class LangChainService:
     def __init__(self):
-        self.dashscope_api_key = os.getenv("DASHSCOPE_API_KEY")
-        self.model_name = os.getenv("DASHSCOPE_MODEL_NAME", "qwen-turbo")
+        self.api_key = os.getenv("AI_API_KEY")
+        self.api_base = os.getenv("AI_API_BASE", "https://apihub.agnes-ai.com/v1")
+        self.model_name = os.getenv("AI_MODEL_NAME", "agnes-2.5-flash")
         
-        # 初始化对话模型
-        self.chat_model = ChatTongyi(
-            dashscope_api_key=self.dashscope_api_key,
-            model_name=self.model_name,
-            streaming=True
+        # LangChain模型（同步用）
+        self.chat_model = ChatOpenAI(
+            api_key=self.api_key,
+            base_url=self.api_base,
+            model=self.model_name,
+            streaming=True,
+            temperature=0.7
+        )
+        
+        # OpenAI原生客户端（同步）
+        self.openai_client = OpenAI(
+            api_key=self.api_key,
+            base_url=self.api_base,
+        )
+        
+        # OpenAI异步客户端（流式用）
+        self.async_client = AsyncOpenAI(
+            api_key=self.api_key,
+            base_url=self.api_base,
         )
         
         # Chroma服务
@@ -32,54 +66,130 @@ class LangChainService:
         if session_id not in self.conversations:
             self.conversations[session_id] = []
         return self.conversations[session_id]
+
+    async def _get_kb_context(self, message: str, user_id: Optional[int], k: int = 3) -> Optional[str]:
+        """检索用户知识库中与问题相关的内容，构建RAG上下文；无相关内容时返回None"""
+        if user_id is None:
+            return None
+        try:
+            import asyncio
+            results = await asyncio.to_thread(
+                self.chroma_service.similarity_search_with_scores,
+                message, user_id, "default", k
+            )
+            hits = [(doc, score) for doc, score in results if score >= KB_SIMILARITY_THRESHOLD]
+            if not hits:
+                return None
+
+            parts = []
+            sources = []
+            for doc, score in hits:
+                source = doc.metadata.get("file_name", "未知文档")
+                if source not in sources:
+                    sources.append(source)
+                parts.append(f"【来源: {source}】\n{doc.page_content}")
+
+            return (
+                "\n\n===== 用户知识库参考内容 =====\n"
+                + "\n\n".join(parts)
+                + "\n===== 知识库内容结束 =====\n\n"
+                + "回答要求：\n"
+                + "1. 如果上面的知识库内容与用户问题相关，必须优先依据知识库内容回答，并注明来源文件名；\n"
+                + "2. 如果知识库内容与问题无关，请忽略知识库内容，按你自己的知识正常回答；\n"
+                + "3. 不要编造知识库中不存在的内容。"
+            )
+        except Exception as e:
+            print(f"知识库检索失败: {e}")
+            return None
+
+    def _get_kb_context_sync(self, message: str, user_id: Optional[int], k: int = 3) -> Optional[str]:
+        """同步版知识库检索"""
+        if user_id is None:
+            return None
+        try:
+            results = self.chroma_service.similarity_search_with_scores(message, user_id, "default", k)
+            hits = [(doc, score) for doc, score in results if score >= KB_SIMILARITY_THRESHOLD]
+            if not hits:
+                return None
+
+            parts = []
+            sources = []
+            for doc, score in hits:
+                source = doc.metadata.get("file_name", "未知文档")
+                if source not in sources:
+                    sources.append(source)
+                parts.append(f"【来源: {source}】\n{doc.page_content}")
+
+            return (
+                "\n\n===== 用户知识库参考内容 =====\n"
+                + "\n\n".join(parts)
+                + "\n===== 知识库内容结束 =====\n\n"
+                + "回答要求：\n"
+                + "1. 如果上面的知识库内容与用户问题相关，必须优先依据知识库内容回答，并注明来源文件名；\n"
+                + "2. 如果知识库内容与问题无关，请忽略知识库内容，按你自己的知识正常回答；\n"
+                + "3. 不要编造知识库中不存在的内容。"
+            )
+        except Exception as e:
+            print(f"知识库检索失败: {e}")
+            return None
+
+    def _build_messages(self, message: str, session_id: str, kb_context: Optional[str] = None) -> List[dict]:
+        history = self._get_history(session_id or str(uuid.uuid4()))
+        system_prompt = SYSTEM_PROMPT
+        if kb_context:
+            system_prompt = SYSTEM_PROMPT + "\n\n" + kb_context
+        messages = [{"role": "system", "content": system_prompt}]
+        for msg in history[-20:]:
+            if isinstance(msg, HumanMessage):
+                messages.append({"role": "user", "content": msg.content})
+            elif isinstance(msg, AIMessage):
+                messages.append({"role": "assistant", "content": msg.content})
+        messages.append({"role": "user", "content": message})
+        return messages
     
     def chat_sync(self, message: str, session_id: str, user_id: Optional[int] = None) -> str:
         """同步对话"""
         history = self._get_history(session_id or str(uuid.uuid4()))
+        kb_context = self._get_kb_context_sync(message, user_id)
+        messages = self._build_messages(message, session_id, kb_context)
         
-        # 系统提示词
-        system_prompt = """你是一个专业的自律助手，帮助大学生制定和执行自律计划。
-你的特点：
-1. 温暖鼓励，但不过度鸡汤
-2. 给出具体可执行的建议
-3. 关注学生的身心健康
-4. 帮助分析数据，发现问题并提供解决方案
-5. 可以生成甘特图来可视化计划"""
+        response = self.openai_client.chat.completions.create(
+            model=self.model_name,
+            messages=messages,
+            temperature=0.7
+        )
         
-        messages = [SystemMessage(content=system_prompt)]
-        messages.extend(history[-20:])  # 保留最近20轮
-        messages.append(HumanMessage(content=message))
+        content = response.choices[0].message.content or ""
         
-        response = self.chat_model.invoke(messages)
-        
-        # 保存对话历史
         history.append(HumanMessage(content=message))
-        history.append(AIMessage(content=response.content))
+        history.append(AIMessage(content=content))
         
-        return response.content
+        return content
     
     async def chat_stream(self, message: str, session_id: str, user_id: Optional[int] = None) -> AsyncGenerator[str, None]:
-        """流式对话"""
+        """流式对话（使用异步OpenAI客户端，兼容Agnes reasoning_content），自动检索知识库"""
         history = self._get_history(session_id or str(uuid.uuid4()))
-        
-        system_prompt = """你是一个专业的自律助手，帮助大学生制定和执行自律计划。
-你的特点：
-1. 温暖鼓励，但不过度鸡汤
-2. 给出具体可执行的建议
-3. 关注学生的身心健康
-4. 帮助分析数据，发现问题并提供解决方案
-5. 可以生成甘特图来可视化计划"""
-        
-        messages = [SystemMessage(content=system_prompt)]
-        messages.extend(history[-20:])
-        messages.append(HumanMessage(content=message))
+        kb_context = await self._get_kb_context(message, user_id)
+        messages = self._build_messages(message, session_id, kb_context)
         
         full_response = ""
-        async for chunk in self.chat_model.astream(messages):
-            full_response += chunk.content
-            yield chunk.content
         
-        # 保存对话历史
+        stream = await self.async_client.chat.completions.create(
+            model=self.model_name,
+            messages=messages,
+            stream=True,
+            temperature=0.7
+        )
+        
+        async for chunk in stream:
+            delta = chunk.choices[0].delta if chunk.choices else None
+            if delta is None:
+                continue
+            text = delta.content
+            if text:
+                full_response += text
+                yield text
+        
         history.append(HumanMessage(content=message))
         history.append(AIMessage(content=full_response))
     

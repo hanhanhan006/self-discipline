@@ -27,34 +27,65 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         if (existingUser != null) {
             throw new RuntimeException("学号已存在");
         }
-        
+
         // 加密密码
         user.setPassword(passwordEncoder.encode(user.getPassword()));
         user.setRole(0); // 默认学生角色
         user.setStatus(1); // 正常状态
+        user.setClassName(user.getClassName() != null ? user.getClassName() : "未分班");
         user.setTotalScore(0);
         user.setContinuousDays(0);
         user.setMaxContinuousDays(0);
-        
+
         save(user);
-        return user;
+        return sanitize(user);
     }
 
     @Override
     public User login(String studentId, String password) {
         User user = findByStudentId(studentId);
         if (user == null) {
-            throw new RuntimeException("用户不存在");
+            // 未注册用户登录后自动注册
+            user = autoRegister(studentId, password);
+            return sanitize(user);
         }
-        
+
         if (!passwordEncoder.matches(password, user.getPassword())) {
             throw new RuntimeException("密码错误");
         }
-        
+
         if (user.getStatus() == 0) {
             throw new RuntimeException("账户已被禁用");
         }
-        
+
+        return sanitize(user);
+    }
+
+    /**
+     * 未注册用户首次登录时自动创建账号（默认学生角色）
+     */
+    private User autoRegister(String studentId, String password) {
+        User user = new User();
+        user.setStudentId(studentId);
+        user.setName("同学" + (studentId.length() >= 4 ? studentId.substring(studentId.length() - 4) : studentId));
+        user.setClassName("未分班");
+        user.setPassword(passwordEncoder.encode(password));
+        user.setRole(0);
+        user.setStatus(1);
+        user.setTotalScore(0);
+        user.setContinuousDays(0);
+        user.setMaxContinuousDays(0);
+        save(user);
+        return user;
+    }
+
+    /**
+     * 返回前清除密码字段，防止密码哈希泄露
+     */
+    private User sanitize(User user) {
+        if (user != null) {
+            user.setPassword(null);
+        }
         return user;
     }
 
@@ -64,16 +95,26 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         if (existingUser == null) {
             throw new RuntimeException("用户不存在");
         }
-        
-        // 更新可修改的字段
-        existingUser.setName(user.getName());
-        existingUser.setClassName(user.getClassName());
-        existingUser.setMajor(user.getMajor());
-        existingUser.setPhone(user.getPhone());
-        existingUser.setAvatarUrl(user.getAvatarUrl());
-        
+
+        // 部分更新：仅覆盖请求中实际携带的字段，避免误清空（如仅改头像时抹掉姓名）
+        if (user.getName() != null && !user.getName().trim().isEmpty()) {
+            existingUser.setName(user.getName().trim());
+        }
+        if (user.getClassName() != null && !user.getClassName().trim().isEmpty()) {
+            existingUser.setClassName(user.getClassName().trim());
+        }
+        if (user.getMajor() != null) {
+            existingUser.setMajor(user.getMajor().trim());
+        }
+        if (user.getPhone() != null) {
+            existingUser.setPhone(user.getPhone().trim());
+        }
+        if (user.getAvatarUrl() != null && !user.getAvatarUrl().trim().isEmpty()) {
+            existingUser.setAvatarUrl(user.getAvatarUrl().trim());
+        }
+
         updateById(existingUser);
-        return existingUser;
+        return sanitize(existingUser);
     }
 
     @Override

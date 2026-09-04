@@ -5,6 +5,15 @@
   --primary-dark: #00A88C;
   --primary-gradient: linear-gradient(135deg, #00C9A7 0%, #00E6BF 100%);
 
+  /* Element Plus 主题色覆盖为系统绿色 */
+  --el-color-primary: #00C9A7;
+  --el-color-primary-light-3: #4dd4b8;
+  --el-color-primary-light-5: #80dfc9;
+  --el-color-primary-light-7: #b3e9db;
+  --el-color-primary-light-8: #ccefe6;
+  --el-color-primary-light-9: #e6f7f2;
+  --el-color-primary-dark-2: #00a185;
+
   /* 背景色 */
   --bg-color: #f5f7fa;
   --bg-white: #ffffff;

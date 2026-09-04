@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Depends, Header
+from fastapi import FastAPI, HTTPException, Depends, Header, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -80,13 +80,35 @@ async def chat_sync(request: ChatRequest, token: str = Depends(verify_internal_t
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/api/internal/chat/stream")
-async def chat_stream(request: ChatRequest, token: str = Depends(verify_internal_token)):
+@app.post("/api/ai/chat/stream")
+async def chat_stream_public(request: ChatRequest):
+    """前端直接调用的流式接口（不需要内部token）"""
     try:
         async def event_generator():
             async for chunk in langchain_service.chat_stream(request.message, request.sessionId, request.userId):
                 yield f"data: {json.dumps({'content': chunk})}\n\n"
             yield "data: [DONE]\n\n"
+        
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no"
+            }
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/internal/chat/stream")
+async def chat_stream(request: ChatRequest, token: str = Depends(verify_internal_token)):
+    try:
+        async def event_generator():
+            async for chunk in langchain_service.chat_stream(request.message, request.sessionId, request.userId):
+                yield json.dumps({"content": chunk}) + "\n"
+            yield "[DONE]\n"
         
         return StreamingResponse(
             event_generator(),
@@ -110,6 +132,53 @@ async def document_ingest(request: DocumentIngestRequest, token: str = Depends(v
             request.knowledgeBaseId
         )
         return {"success": True, "chunks": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/internal/rag/document/upload")
+async def document_upload(
+    file: UploadFile = File(...),
+    userId: int = Form(...),
+    docId: str = Form(""),
+    knowledgeBaseId: str = Form("default"),
+    token: str = Depends(verify_internal_token)
+):
+    """接收上传的文档，解析、切分并写入知识库"""
+    try:
+        content = await file.read()
+        chunks = await chroma_service.ingest_upload(
+            file.filename, content, userId, knowledgeBaseId, docId
+        )
+        return {"success": True, "docId": docId, "fileName": file.filename, "chunks": chunks}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/internal/rag/documents")
+async def documents_list(
+    userId: int,
+    knowledgeBaseId: str = "default",
+    token: str = Depends(verify_internal_token)
+):
+    try:
+        return chroma_service.list_documents(userId, knowledgeBaseId)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/internal/rag/document/{doc_id}")
+async def document_delete(
+    doc_id: str,
+    userId: int,
+    knowledgeBaseId: str = "default",
+    token: str = Depends(verify_internal_token)
+):
+    try:
+        ok = chroma_service.delete_document(userId, knowledgeBaseId, doc_id)
+        return {"success": ok}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

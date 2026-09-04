@@ -1,7 +1,7 @@
 <template>
   <div class="app-layout">
-    <!-- 左侧导航栏 -->
-    <aside class="sidebar">
+    <!-- 左侧导航栏（登录页隐藏） -->
+    <aside v-if="!isLoginPage" class="sidebar" :class="{ collapsed: sidebarCollapsed }">
       <div class="sidebar-logo">
         <div class="logo-icon">
           <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
@@ -71,24 +71,36 @@
         </router-link>
       </nav>
 
+      <!-- 折叠按钮 -->
+      <button class="collapse-btn" @click="toggleSidebar" :title="sidebarCollapsed ? '展开导航' : '折叠导航'">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+          :style="{ transform: sidebarCollapsed ? 'rotate(180deg)' : 'none', transition: 'transform 0.3s' }">
+          <polyline points="15 18 9 12 15 6"/>
+        </svg>
+      </button>
+
       <div class="sidebar-footer">
-        <div class="user-avatar" @click="showUserMenu = !showUserMenu">
-          <span>{{ userInitial }}</span>
+        <div class="user-avatar" @click.stop="showUserMenu = !showUserMenu" :title="userName">
+          <img v-if="avatarSrc" :src="avatarSrc" alt="头像">
+          <span v-else>{{ userInitial }}</span>
         </div>
+        <span class="user-name">{{ userName }}</span>
         <transition name="fade">
           <div v-if="showUserMenu" class="user-menu">
-            <div class="user-menu-item">个人中心</div>
-            <div class="user-menu-item logout">退出登录</div>
+            <div class="user-menu-item" @click="goProfile">个人中心</div>
+            <div class="user-menu-item logout" @click="handleLogout">退出登录</div>
           </div>
         </transition>
       </div>
     </aside>
 
     <!-- 主内容区 -->
-    <main class="main-content">
+    <main class="main-content" :class="{ 'no-sidebar': isLoginPage }">
       <router-view v-slot="{ Component }">
         <transition name="page" mode="out-in">
-          <component :is="Component" />
+          <keep-alive :include="cachedViews">
+            <component :is="Component" />
+          </keep-alive>
         </transition>
       </router-view>
     </main>
@@ -96,10 +108,128 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useUserStore } from '@/stores/user'
+import { getTaskList } from '@/api/task'
+
+const route = useRoute()
+const router = useRouter()
+const userStore = useUserStore()
 
 const showUserMenu = ref(false)
-const userInitial = ref('我')
+
+// 侧边栏折叠状态（持久化到 localStorage）
+const sidebarCollapsed = ref(localStorage.getItem('sidebarCollapsed') === 'true')
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  localStorage.setItem('sidebarCollapsed', String(sidebarCollapsed.value))
+}
+
+// ===== 打卡提醒（浏览器 Notification）=====
+const reminderEnabled = ref(localStorage.getItem('reminderEnabled') !== 'false')
+let reminderTimer: number | null = null
+const remindedToday = new Set<string>()
+
+async function checkReminders() {
+  if (!reminderEnabled.value || !userStore.isLoggedIn) return
+  if (!('Notification' in window) || Notification.permission !== 'granted') return
+
+  const now = new Date()
+  const currentTime = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0')
+  const todayKey = '_date_' + now.toDateString()
+
+  // 跨天重置已提醒集合
+  if (remindedToday.size > 0 && !remindedToday.has(todayKey)) {
+    remindedToday.clear()
+    remindedToday.add(todayKey)
+  }
+
+  try {
+    const result = await getTaskList()
+    const tasks = (result && result.data) || []
+    for (const task of tasks) {
+      if (!task.startTime || remindedToday.has(String(task.id))) continue
+      // 仅提醒每日重复任务（cycleType 为空或 daily）
+      if (task.cycleType && task.cycleType !== 'daily') continue
+      if (task.startTime === currentTime) {
+        new Notification('打卡提醒', { body: '该打卡了：' + task.taskName })
+        remindedToday.add(String(task.id))
+      }
+    }
+  } catch (e) {
+    console.error('检查打卡提醒失败:', e)
+  }
+}
+
+function startReminder() {
+  if (reminderTimer) return
+  checkReminders()
+  reminderTimer = window.setInterval(checkReminders, 60000)
+}
+
+function stopReminder() {
+  if (reminderTimer) {
+    clearInterval(reminderTimer)
+    reminderTimer = null
+  }
+}
+
+// 仅缓存 AI 助手页（组件名需与 AiView 的 defineOptions.name 一致）；登出后清空，避免残留上一账号会话
+const cachedViews = computed(() => (userStore.isLoggedIn ? ['AiChat'] : []))
+
+const isLoginPage = computed(() => route.name === 'login')
+
+const userName = computed(() => userStore.userInfo.name || '未登录')
+
+const userInitial = computed(() => {
+  const name = userStore.userInfo.name
+  return name ? name.charAt(0).toUpperCase() : '我'
+})
+
+// 头像为相对路径（/file/avatar/xxx.png）时拼接 /api 前缀走 vite 代理
+const avatarSrc = computed(() => {
+  const url = userStore.userInfo.avatarUrl
+  if (!url) return ''
+  return /^https?:\/\//.test(url) ? url : `/api${url}`
+})
+
+const goProfile = () => {
+  showUserMenu.value = false
+  router.push('/profile')
+}
+
+const handleLogout = async () => {
+  showUserMenu.value = false
+  await userStore.logoutAction()
+  router.push('/login')
+}
+
+// 点击侧边栏用户区域外部时收起菜单
+const onDocumentClick = (e: MouseEvent) => {
+  const footer = document.querySelector('.sidebar-footer')
+  if (footer && !footer.contains(e.target as Node)) {
+    showUserMenu.value = false
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('click', onDocumentClick)
+  // 刷新页面时同步最新用户信息（积分/头像等可能已变化）
+  if (userStore.isLoggedIn) {
+    userStore.fetchUserInfo().catch(() => {})
+    // 请求浏览器通知权限并启动打卡提醒
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {})
+    }
+    startReminder()
+  }
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocumentClick)
+  stopReminder()
+})
 </script>
 
 <style scoped>
@@ -123,6 +253,41 @@ const userInitial = ref('我')
   bottom: 0;
   z-index: 100;
   box-shadow: 2px 0 12px rgba(0, 0, 0, 0.04);
+}
+
+/* 折叠状态：只隐藏文字，其他样式保持不变 */
+.sidebar.collapsed .logo-text,
+.sidebar.collapsed .nav-label,
+.sidebar.collapsed .user-name {
+  opacity: 0;
+  height: 0;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  font-size: 0;
+}
+.sidebar.collapsed .logo-icon {
+  margin-bottom: 43px;
+}
+
+/* 折叠按钮 */
+.collapse-btn {
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-placeholder);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 8px;
+  transition: all 0.2s;
+}
+.collapse-btn:hover {
+  background: rgba(0, 201, 167, 0.08);
+  color: var(--primary-color);
 }
 
 .sidebar-logo {
@@ -174,15 +339,17 @@ const userInitial = ref('我')
 }
 
 .nav-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   padding: 12px 8px;
+  min-height: 64px;
   border-radius: var(--radius-md);
   text-decoration: none;
   color: var(--text-placeholder);
   transition: all 0.3s ease;
-  position: relative;
 }
 
 .nav-item:hover {
@@ -208,10 +375,15 @@ const userInitial = ref('我')
 }
 
 .nav-icon {
-  margin-bottom: 4px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  margin-bottom: 0;
 }
 
 .nav-label {
+  margin-top: 34px;
   font-size: 11px;
   font-weight: 500;
 }
@@ -220,6 +392,9 @@ const userInitial = ref('我')
 .sidebar-footer {
   position: relative;
   padding: 0 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .user-avatar {
@@ -235,6 +410,29 @@ const userInitial = ref('我')
   font-weight: 600;
   cursor: pointer;
   transition: transform 0.2s;
+  overflow: hidden;
+}
+
+.user-avatar:hover {
+  transform: scale(1.05);
+}
+
+.user-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.user-name {
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  max-width: 56px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .user-avatar:hover {
@@ -277,6 +475,11 @@ const userInitial = ref('我')
   margin-left: 72px;
   padding: 24px;
   min-height: 100vh;
+}
+
+/* 登录页等全屏页面无侧边栏 */
+.main-content.no-sidebar {
+  margin-left: 0;
 }
 
 /* 页面过渡动画 */

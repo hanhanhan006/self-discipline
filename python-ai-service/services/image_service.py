@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 from PIL import Image
-import requests
+import httpx
 from io import BytesIO
 from typing import Optional, Dict, Any
 
@@ -78,7 +78,7 @@ class ImageService:
     def _download_image(self, url: str) -> Optional[Image.Image]:
         """下载图片"""
         try:
-            response = requests.get(url, timeout=10)
+            response = httpx.get(url, timeout=10, follow_redirects=True)
             response.raise_for_status()
             return Image.open(BytesIO(response.content))
         except Exception:

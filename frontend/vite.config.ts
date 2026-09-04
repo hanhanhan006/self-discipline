@@ -13,8 +13,16 @@ export default defineConfig({
     port: 3000,
     proxy: {
       '/api': {
-        target: 'http://localhost:8080', // Java后端地址
-        changeOrigin: true
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq, req) => {
+            // SSE 连接需要长保持
+            if (req.url?.includes('/stream')) {
+              proxyReq.setHeader('Connection', 'keep-alive')
+            }
+          })
+        }
       }
     }
   }

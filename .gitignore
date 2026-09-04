@@ -2,6 +2,8 @@
 node_modules/
 __pycache__/
 *.pyc
+.venv/
+venv/
 
 # Build outputs
 dist/
@@ -14,6 +16,7 @@ target/
 .vscode/
 *.swp
 *.swo
+*.iml
 
 # OS
 .DS_Store
@@ -25,6 +28,7 @@ Thumbs.db
 # Environment
 .env
 .env.local
+.env.*.local
 
 # Python
 chroma_db/
@@ -37,5 +41,12 @@ chroma_db/
 # Frontend
 frontend/dist/
 
+# File uploads (local storage)
+data/
+uploads/
+
 # Temporary
 .scratch/
+
+# Agent skills (local only)
+skills/

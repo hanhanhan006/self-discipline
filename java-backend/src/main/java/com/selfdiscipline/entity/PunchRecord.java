@@ -48,6 +48,12 @@ public class PunchRecord {
 
     private Integer scoreEarned;
 
+    @TableField(exist = false)
+    private Integer taskTypeId;
+
+    @TableField(exist = false)
+    private String taskName;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 

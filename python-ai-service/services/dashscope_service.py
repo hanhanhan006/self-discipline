@@ -1,61 +1,48 @@
 import os
 from typing import List, Optional
-import dashscope
-from dashscope import TextEmbedding
+from openai import OpenAI
 
 
 class DashScopeService:
     def __init__(self):
-        self.dashscope_api_key = os.getenv("DASHSCOPE_API_KEY")
-        dashscope.api_key = self.dashscope_api_key
+        self.api_key = os.getenv("AI_API_KEY")
+        self.api_base = os.getenv("AI_API_BASE", "https://apihub.agnes-ai.com/v1")
+        self.chat_model_name = os.getenv("AI_MODEL_NAME", "agnes-2.5-flash")
+        self.embedding_model_name = os.getenv("AI_EMBEDDING_MODEL", "text-embedding-v2")
         
-        self.chat_model_name = os.getenv("DASHSCOPE_CHAT_MODEL", "qwen-turbo")
-        self.embedding_model_name = os.getenv("DASHSCOPE_EMBEDDING_MODEL", "text-embedding-v2")
+        # OpenAI兼容客户端
+        self.client = OpenAI(
+            api_key=self.api_key,
+            base_url=self.api_base
+        )
     
     def chat(self, messages: List[dict], model: Optional[str] = None) -> str:
         """同步对话"""
-        from dashscope import Generation
-        
-        response = Generation.call(
+        response = self.client.chat.completions.create(
             model=model or self.chat_model_name,
-            messages=messages,
-            result_format='message'
+            messages=messages
         )
-        
-        if response.status_code == 200:
-            return response.output.choices[0].message.content
-        else:
-            raise Exception(f"DashScope API error: {response.message}")
+        return response.choices[0].message.content
     
     def chat_stream(self, messages: List[dict], model: Optional[str] = None):
         """流式对话"""
-        from dashscope import Generation
-        
-        responses = Generation.call(
+        stream = self.client.chat.completions.create(
             model=model or self.chat_model_name,
             messages=messages,
-            result_format='message',
-            stream=True,
-            incremental_output=True
+            stream=True
         )
         
-        for response in responses:
-            if response.status_code == 200:
-                yield response.output.choices[0].message.content
-            else:
-                raise Exception(f"DashScope API error: {response.message}")
+        for chunk in stream:
+            if chunk.choices[0].delta.content:
+                yield chunk.choices[0].delta.content
     
     def get_embeddings(self, texts: List[str], model: Optional[str] = None) -> List[List[float]]:
         """获取文本嵌入向量"""
-        response = TextEmbedding.call(
+        response = self.client.embeddings.create(
             model=model or self.embedding_model_name,
             input=texts
         )
-        
-        if response.status_code == 200:
-            return [item['embedding'] for item in response.output['embeddings']]
-        else:
-            raise Exception(f"DashScope Embedding error: {response.message}")
+        return [item.embedding for item in response.data]
     
     def get_single_embedding(self, text: str, model: Optional[str] = None) -> List[float]:
         """获取单个文本的嵌入向量"""

@@ -38,4 +38,7 @@ public class Task {
 
     @TableLogic
     private Integer deleted;
+
+    @TableField(exist = false)
+    private Integer continuousDays;
 }
